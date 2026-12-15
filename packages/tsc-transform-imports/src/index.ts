@@ -124,12 +124,19 @@ function createIconDynamicImports(nodeFactory: ts.NodeFactory, iconNames: string
   return imports;
 }
 
+// Type-only specifiers are erased from the output, so there is no module to look up for them.
+function getImportedBindings(node: ts.ImportDeclaration): ts.Node[] {
+  const bindings = node.importClause?.namedBindings;
+  if (bindings === undefined) return [];
+  return ts.isNamedImports(bindings) ? bindings.elements.filter((element) => !element.isTypeOnly) : [bindings.name];
+}
+
 function createDynamicReactCoreImports(nodeFactory: ts.NodeFactory, node: ts.ImportDeclaration) {
   const importNames: (string | [string, string])[] = [];
   const importNodes: ts.ImportDeclaration[] = [];
   node.importClause;
   // get all named imports
-  node.importClause?.namedBindings?.forEachChild((node) => {
+  getImportedBindings(node).forEach((node) => {
     if (node.getChildCount() > 1) {
       importNames.push([node.getChildAt(0).getFullText().trim(), node.getFullText().trim()]);
     } else {
@@ -184,6 +191,10 @@ const transformer: ts.TransformerFactory<ts.Node> = (context) => (rootNode) => {
 
   function visitor(node: ts.Node): ts.VisitResult<ts.Node> {
     const { factory } = context;
+    // leave `import type` alone, TypeScript elides it
+    if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) {
+      return node;
+    }
     // handles relative imports import {foo} from '@patternfly/react-icons'
     // the regex has extra '$ condition
     if (
@@ -195,7 +206,7 @@ const transformer: ts.TransformerFactory<ts.Node> = (context) => (rootNode) => {
       if (node.moduleSpecifier.getText().includes('react-icons')) {
         const importNames: string[] = [];
         // get all named imports
-        node.importClause?.namedBindings?.forEachChild((node) => {
+        getImportedBindings(node).forEach((node) => {
           importNames.push(node.getFullText().trim());
         });
         // create new icon import nodes
